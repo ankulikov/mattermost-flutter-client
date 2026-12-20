@@ -21,6 +21,7 @@ abstract final class InboxStrings {
   static const String removeFailed = 'Could not remove this item.';
   static const String directMessage = 'Direct message';
   static const String updates = 'Updates';
+  static const String unreadReply = 'Unread reply';
   static const String mentioned = 'mentioned';
   static const String you = 'You';
   static const String channelMention = '@channel';
@@ -28,6 +29,8 @@ abstract final class InboxStrings {
   static const String groupMentionFallback = 'Group mention';
   static String recentMessages(int count) =>
       count == 1 ? '1 recent message' : '$count recent messages';
+  static String newMentions(int count) =>
+      count == 1 ? 'new mention' : 'new mentions';
   static String messagesSince(int count) =>
       '${count == 1 ? 'message' : 'messages'} since';
   static String tabWithMessageCount(String tab, int count) =>

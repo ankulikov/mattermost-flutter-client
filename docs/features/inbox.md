@@ -35,12 +35,13 @@ Each New item follows the message-search result layout, with more detail:
    `MessageContent` read path. It must not fall back to
    plain text, truncate to a fixed number of lines, or implement a smaller
    Inbox-only Markdown dialect.
-4. A divided summary appears between the message and actions. Thread cards
-   use the same summary widget as Threads: a mention-count badge, or an unread
-   dot when there are no mentions, followed by participant avatars and the
-   unread reply count. They omit specific mention reasons and last-reply time.
-   Other item types retain their Updates block with highlighted values, which
-   wraps at narrow widths or large text scales.
+4. Thread cards with unread mentions show `<count> new mentions` between the
+   message and actions, with only the count highlighted using the Updates
+   tag styling (`1 new mention` for a single mention). They omit this line when
+   there are no unread mentions, and do not show participant avatars or an
+   aggregate reply count. Other item types
+   retain their Updates block with highlighted values. These lines wrap at
+   narrow widths or large text scales.
 5. Read and Postpone controls sit in a divided footer inside the same bordered,
    zero-elevation surface as the message. Opening the message area navigates to
    the shared thread, channel, or permalink destination without implicitly
@@ -55,12 +56,16 @@ both queues also show their latest three replies beneath the root, ordered by
 creation time and then ID, oldest first. A centered `3 recent messages` divider
 (using the actual preview count) separates the root from the replies and shares
 the thread unread-message divider styling. Reply avatars align with the root
-avatar and summary indicator; reply timestamps and text align with the root's
+avatar; reply timestamps and text align with the root's
 content column. Each reply shows a small author avatar,
 a muted timestamp above the message using the Threads relative-time formatter,
 and the first 100 Unicode grapheme clusters of its message as plain text, with
-an ellipsis when truncated. Timestamps update once per minute while previews
-are mounted; times older than a day use the same date fallback as Threads.
+an ellipsis when truncated. In New, each preview reply newer than the thread's
+inclusive last-viewed boundary has an accessible unread dot at its right edge
+when CRT reports unread replies. Read replies, threads awaiting read-count
+reconciliation, and Postponed previews omit the dot. Timestamps update once per
+minute while previews are mounted; times older than a day use the same date
+fallback as Threads.
 Whitespace is collapsed; reply images, attachments,
 rich cards, and Markdown rendering are omitted. The root keeps the full shared
 message renderer. Reply previews do not affect counters or read boundaries.
@@ -73,7 +78,7 @@ The Updates block is derived from these presentation fields:
 
 | Source | Updates |
 | --- | --- |
-| Followed thread | Shared Threads summary: CRT unread-mention badge (takes precedence over the unread dot), participant avatars, and `<count> new replies`. No specific mention labels or separate time/counter lines. |
+| Followed thread | `<count> new mentions` from the CRT unread-mention count, with only the count highlighted; omitted for zero mentions. No participants, aggregate reply count, specific mention labels, or last-reply time. |
 | Direct or group-message dialog | `<count> messages since <date of first bundled message>` when the bundle contains more than one message; no Updates block for a single message |
 | Current referenceable user-group mention | `@<group slug> mentioned` |
 | Direct or keyword mention of the current user | `You mentioned` |
@@ -87,7 +92,7 @@ rendered Markdown.
 
 The information needed to build summaries has explicit owners. CRT supplies a
 thread's unread-reply count, unread-mention count, participants, last-viewed
-boundary, and last-reply timestamp. The thread badge uses its CRT count directly,
+boundary, and last-reply timestamp. The mention line uses its CRT count directly,
 including in direct and group-message threads; reconstructed mention kinds do
 not affect this summary. For threads with unread mentions, the repository applies
 the normal mention classifier to preview replies newer than that boundary to
@@ -312,7 +317,7 @@ post IDs and reasons behind those counters. The client compares reconstructed
 mentions with `mention_count_root` and marks the snapshot incomplete when it
 finds fewer. Thread mention kinds outside the three most recent replies, and
 presence-dependent historical `@here`, cannot be classified exactly and are
-represented by the authoritative CRT unread-mention badge. Exact reconstruction
+represented by the authoritative CRT unread-mention count. Exact reconstruction
 would require a
 server extension that returns unread attention post IDs and their reasons.
 

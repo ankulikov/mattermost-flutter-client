@@ -153,17 +153,106 @@ void main() {
         );
       }
       expect(tester.getTopLeft(find.text('Short reply')).dx, contentStart);
+      for (final String id in ['one', 'two']) {
+        final Finder dot = find.byKey(
+          ValueKey<String>('inbox-reply-unread-$id'),
+        );
+        final Finder row = find.byKey(ValueKey<String>('inbox-reply-$id'));
+        expect(dot, findsOneWidget);
+        expect(tester.getRect(dot).right, tester.getRect(row).right);
+        expect(
+          tester.getRect(dot).left,
+          greaterThan(tester.getTopLeft(replyTime).dx),
+        );
+      }
       expect(
-        tester
-            .getCenter(
-              find.byKey(const ValueKey<String>('thread-unread-dot-root')),
-            )
-            .dx,
-        avatarCenter,
+        find.byKey(const ValueKey<String>('inbox-reply-unread-three')),
+        findsNothing,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(InboxStrings.unreadReply)),
+        findsWidgets,
       );
       expect(tester.takeException(), isNull);
     }
   });
+
+  for (final (String name, int unreadReplies, bool postponed) in [
+    ('unread thread', 10, false),
+    ('read thread', 0, false),
+    ('postponed thread', 10, true),
+  ]) {
+    testWidgets('reply dots respect the inclusive read boundary in $name', (
+      WidgetTester tester,
+    ) async {
+      final DateTime boundary = DateTime.utc(2026, 9, 3);
+      final ThreadInboxItem item = ThreadInboxItem(
+        thread: FollowedThread(
+          root: _post('root', 'Thread root'),
+          replyCount: 20,
+          lastReplyAt: boundary.add(const Duration(milliseconds: 1)),
+          lastViewedAt: boundary,
+          unreadReplies: unreadReplies,
+          unreadMentions: 2,
+        ),
+        channel: _channel(),
+        teamId: 'team',
+        latestReplies: [
+          _reply(
+            'before',
+            'Read before',
+            sentAt: boundary.subtract(const Duration(milliseconds: 1)),
+          ),
+          _reply('at', 'Read at boundary', sentAt: boundary),
+          _reply(
+            'after',
+            'After boundary',
+            sentAt: boundary.add(const Duration(milliseconds: 1)),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSessionProvider.overrideWithValue(_session),
+            inboxRepositoryProvider.overrideWithValue(
+              _InboxRepository(
+                InboxSnapshot(
+                  newItems: postponed ? [] : [item],
+                  postponedItems: postponed ? [item] : [],
+                ),
+              ),
+            ),
+            postponedRepositoryProvider.overrideWithValue(
+              const _PostponedRepository(),
+            ),
+          ],
+          child: MaterialApp(home: InboxPage(onOpenItem: (_) {})),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (postponed) {
+        await tester.tap(find.text(InboxStrings.postponed));
+        await tester.pumpAndSettle();
+        expect(find.text('Has'), findsNothing);
+      }
+      expect(find.text('Read before'), findsOneWidget);
+      expect(find.text('Read at boundary'), findsOneWidget);
+      expect(find.text('After boundary'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-before')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-at')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-after')),
+        unreadReplies > 0 && !postponed ? findsOneWidget : findsNothing,
+      );
+    });
+  }
 
   testWidgets(
     'realtime preview refresh preserves replies while loading or failing',
@@ -506,7 +595,7 @@ void main() {
             .data,
         'Town Square',
       );
-      expect(find.text('3 new replies'), findsOneWidget);
+      expect(find.text('new mention'), findsOneWidget);
       expect(find.text('messages since'), findsOneWidget);
       expect(find.text('new messages, last one at'), findsNothing);
       final Finder dmSinceDate = find.byKey(
@@ -531,24 +620,13 @@ void main() {
             .map((MattermostMarkdown markdown) => markdown.data),
         contains('**latest DM**'),
       );
-      final Finder summary = find.byKey(
-        const ValueKey<String>('thread-participant-summary-root'),
-      );
-      expect(summary, findsOneWidget);
       expect(
         find.byKey(const ValueKey<String>('inbox-updates-thread:root')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('thread-unread-dot-root')),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('thread-unread-count-root')),
-          matching: find.text('1'),
-        ),
         findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('thread-participant-summary-root')),
+        findsNothing,
       );
       expect(
         find.byKey(
@@ -622,7 +700,7 @@ void main() {
   );
 
   testWidgets(
-    'uses the CRT mention badge for a direct thread without specific labels',
+    'uses the CRT mention count for a direct thread without specific labels',
     (WidgetTester tester) async {
       final ThreadInboxItem item = ThreadInboxItem(
         thread: FollowedThread(
@@ -654,16 +732,18 @@ void main() {
       await tester.pumpAndSettle();
 
       final Finder updates = find.byKey(
-        const ValueKey<String>('thread-participant-summary-direct-root'),
+        const ValueKey<String>('inbox-updates-thread:direct-root'),
       );
       expect(updates, findsOneWidget);
       expect(
         find.descendant(of: updates, matching: find.text('mentioned')),
         findsNothing,
       );
-      expect(find.text('1 new reply'), findsOneWidget);
+      expect(find.text('new mention'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey<String>('thread-unread-count-direct-root')),
+        find.byKey(
+          const ValueKey<String>('inbox-update-tag-thread:direct-root-0-0'),
+        ),
         findsOneWidget,
       );
     },
@@ -683,7 +763,7 @@ void main() {
     ('specific only', InboxThreadMentionDetails(mentionsCurrentUser: true), 2),
     ('unread replies only', null, 0),
   ]) {
-    testWidgets('shows shared thread summary for $name', (
+    testWidgets('shows only the highlighted mention count for $name', (
       WidgetTester tester,
     ) async {
       addTearDown(tester.view.resetPhysicalSize);
@@ -735,41 +815,54 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('5 new replies'), findsOneWidget);
+        expect(find.text('5 new replies'), findsNothing);
         expect(find.text('new replies, last one at'), findsNothing);
         expect(find.text('You'), findsNothing);
         expect(find.text('mentioned'), findsNothing);
         expect(find.text('@boys'), findsNothing);
         expect(find.text('Has mentions'), findsNothing);
-        final Finder summary = find.byKey(
-          const ValueKey<String>('thread-participant-summary-root'),
+        expect(find.byType(MessageAvatar), findsOneWidget); // root only
+        expect(find.text('+3'), findsNothing);
+        final Finder updates = find.byKey(
+          const ValueKey<String>('inbox-updates-thread:root'),
         );
-        expect(
-          find.descendant(of: summary, matching: find.byType(MessageAvatar)),
-          findsNWidgets(3),
-        );
-        expect(find.text('+3'), findsOneWidget);
         if (count > 0) {
-          final Finder counter = find.byKey(
-            const ValueKey<String>('thread-unread-count-root'),
+          expect(updates, findsOneWidget);
+          expect(find.text('Has'), findsNothing);
+          expect(find.text('has'), findsNothing);
+          final Finder noun = find.text(
+            count == 1 ? 'new mention' : 'new mentions',
           );
+          expect(noun, findsOneWidget);
           expect(
-            find.descendant(of: counter, matching: find.text('$count')),
-            findsOneWidget,
-          );
-          expect(
-            find.byKey(const ValueKey<String>('thread-unread-dot-root')),
+            find.ancestor(of: noun, matching: find.byType(DecoratedBox)),
             findsNothing,
+          );
+          final Finder counter = find.byKey(
+            const ValueKey<String>('inbox-update-tag-thread:root-0-0'),
+          );
+          final Finder label = find.descendant(
+            of: counter,
+            matching: find.text('$count'),
+          );
+          expect(label, findsOneWidget);
+          final ColorScheme colors = Theme.of(
+            tester.element(counter),
+          ).colorScheme;
+          final DecoratedBox highlight = tester.widget<DecoratedBox>(
+            find.descendant(of: counter, matching: find.byType(DecoratedBox)),
+          );
+          expect(
+            (highlight.decoration as BoxDecoration).color,
+            colors.primaryContainer,
+          );
+          expect(
+            tester.widget<Text>(label).style?.color,
+            colors.onPrimaryContainer,
           );
         } else {
-          expect(
-            find.byKey(const ValueKey<String>('thread-unread-dot-root')),
-            findsOneWidget,
-          );
-          expect(
-            find.byKey(const ValueKey<String>('thread-unread-count-root')),
-            findsNothing,
-          );
+          expect(updates, findsNothing);
+          expect(find.text('new mentions'), findsNothing);
         }
         expect(tester.takeException(), isNull);
       }

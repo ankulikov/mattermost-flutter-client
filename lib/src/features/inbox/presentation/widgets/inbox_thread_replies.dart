@@ -16,13 +16,19 @@ final _replyClockProvider = StreamProvider.autoDispose<DateTime>(
 
 /// Text-only recent replies within the root message's Inbox card.
 class InboxThreadReplies extends StatelessWidget {
-  const InboxThreadReplies({required this.replies, super.key});
+  const InboxThreadReplies({
+    required this.replies,
+    required this.unreadAfter,
+    super.key,
+  });
 
   final List<Post> replies;
+  final DateTime? unreadAfter;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final DateTime? boundary = unreadAfter;
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(
         AppLayout.cardPadding,
@@ -52,9 +58,38 @@ class InboxThreadReplies extends StatelessWidget {
                       children: <Widget>[
                         _ReplyTimestamp(reply: reply),
                         const SizedBox(height: 2),
-                        Text(
-                          _preview(reply.message),
-                          style: theme.textTheme.bodyMedium,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                _preview(reply.message),
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                            ),
+                            if (boundary != null &&
+                                reply.sentAt.isAfter(boundary))
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: AppSpacing.md,
+                                  top: 7,
+                                ),
+                                child: Semantics(
+                                  label: InboxStrings.unreadReply,
+                                  child: Container(
+                                    key: ValueKey<String>(
+                                      'inbox-reply-unread-${reply.id}',
+                                    ),
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
                     ),

@@ -16,7 +16,6 @@ import 'package:mattermost_flutter/src/features/inbox/presentation/widgets/inbox
 import 'package:mattermost_flutter/src/ui/core/layout/app_breakpoints.dart';
 import 'package:mattermost_flutter/src/ui/core/layout/app_spacing.dart';
 import 'package:mattermost_flutter/src/ui/messages/widgets/message_preview_card.dart';
-import 'package:mattermost_flutter/src/ui/messages/widgets/thread_summary.dart';
 import 'package:mattermost_flutter/src/ui/ui_providers.dart';
 
 class InboxPage extends ConsumerStatefulWidget {
@@ -364,15 +363,18 @@ class _InboxItemCard extends ConsumerWidget {
       serverUrl: session?.serverUrl,
       onTap: onOpen,
       replies: switch (item) {
-        ThreadInboxItem(:final latestReplies) when latestReplies.isNotEmpty =>
-          InboxThreadReplies(replies: latestReplies),
+        ThreadInboxItem(:final latestReplies, :final thread)
+            when latestReplies.isNotEmpty =>
+          InboxThreadReplies(
+            replies: latestReplies,
+            unreadAfter: !isPostponed && !threadReadPending && thread.isUnread
+                ? thread.lastViewedAt
+                : null,
+          ),
         _ => null,
       },
       details: !isPostponed && !threadReadPending && _showsUpdates(item)
-          ? switch (item) {
-              ThreadInboxItem(:final thread) => ThreadSummary(thread: thread),
-              _ => _InboxUpdates(item: item),
-            }
+          ? _InboxUpdates(item: item)
           : null,
       actions: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -436,6 +438,7 @@ class _InboxItemCard extends ConsumerWidget {
       channel.displayName.trim().isEmpty ? channel.name : channel.displayName;
 
   bool _showsUpdates(InboxItem item) => switch (item) {
+    ThreadInboxItem(:final thread) => thread.unreadMentions > 0,
     DirectMessageBundleInboxItem(:final messages) => messages.length > 1,
     _ => true,
   };
@@ -449,7 +452,12 @@ class _InboxUpdates extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final List<_UpdateLine> updates = switch (item) {
-      ThreadInboxItem() => const <_UpdateLine>[],
+      ThreadInboxItem(:final thread) => <_UpdateLine>[
+        _UpdateLine(
+          tags: <String>['${thread.unreadMentions}'],
+          text: InboxStrings.newMentions(thread.unreadMentions),
+        ),
+      ],
       DirectMessageBundleInboxItem(:final messages) => <_UpdateLine>[
         _UpdateLine(
           tags: <String>['${messages.length}'],
