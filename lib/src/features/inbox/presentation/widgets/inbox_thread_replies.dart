@@ -4,6 +4,7 @@ import 'package:mattermost_flutter/src/domain/models/post.dart';
 import 'package:mattermost_flutter/src/features/inbox/presentation/inbox_strings.dart';
 import 'package:mattermost_flutter/src/ui/core/layout/app_spacing.dart';
 import 'package:mattermost_flutter/src/ui/core/widgets/relative_time.dart';
+import 'package:mattermost_flutter/src/ui/messages/widgets/message_content.dart';
 import 'package:mattermost_flutter/src/ui/messages/widgets/message_primitives.dart';
 import 'package:mattermost_flutter/src/ui/messages/widgets/message_section_divider.dart';
 
@@ -14,16 +15,18 @@ final _replyClockProvider = StreamProvider.autoDispose<DateTime>(
   ),
 );
 
-/// Text-only recent replies within the root message's Inbox card.
+/// Recent replies rendered within the root message's Inbox card.
 class InboxThreadReplies extends StatelessWidget {
   const InboxThreadReplies({
     required this.replies,
     required this.unreadAfter,
+    this.serverUrl,
     super.key,
   });
 
   final List<Post> replies;
   final DateTime? unreadAfter;
+  final Uri? serverUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -62,9 +65,10 @@ class InboxThreadReplies extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Expanded(
-                              child: Text(
-                                _preview(reply.message),
-                                style: theme.textTheme.bodyMedium,
+                              child: MessageContent(
+                                post: reply,
+                                serverUrl: serverUrl,
+                                enableTextSelection: false,
                               ),
                             ),
                             if (boundary != null &&
@@ -100,15 +104,6 @@ class InboxThreadReplies extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  String _preview(String message) {
-    final Characters characters = message.characters.take(101);
-    final String text = characters
-        .take(100)
-        .toString()
-        .replaceAll(RegExp(r'\s+'), ' ');
-    return characters.length > 100 ? '$text…' : text;
   }
 }
 

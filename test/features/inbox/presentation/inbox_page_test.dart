@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mattermost_flutter/src/domain/models/auth_session.dart';
 import 'package:mattermost_flutter/src/domain/models/channel.dart';
 import 'package:mattermost_flutter/src/domain/models/post.dart';
+import 'package:mattermost_flutter/src/domain/models/rich_attachment.dart';
 import 'package:mattermost_flutter/src/domain/models/thread.dart';
 import 'package:mattermost_flutter/src/features/inbox/domain/models/inbox_candidate.dart';
 import 'package:mattermost_flutter/src/features/inbox/domain/models/inbox_counters.dart';
@@ -17,27 +18,31 @@ import 'package:mattermost_flutter/src/features/inbox/domain/repositories/postpo
 import 'package:mattermost_flutter/src/features/inbox/presentation/inbox_page.dart';
 import 'package:mattermost_flutter/src/features/inbox/presentation/inbox_strings.dart';
 import 'package:mattermost_flutter/src/ui/messages/mattermost_markdown.dart';
+import 'package:mattermost_flutter/src/ui/messages/widgets/message_content.dart';
 import 'package:mattermost_flutter/src/ui/messages/widgets/message_primitives.dart';
 import 'package:mattermost_flutter/src/ui/ui_providers.dart';
 
 void main() {
-  testWidgets('thread cards show three text-only excerpts at adaptive widths', (
+  testWidgets('thread cards render recent replies at adaptive widths', (
     WidgetTester tester,
   ) async {
     addTearDown(() => tester.view.resetPhysicalSize());
     addTearDown(() => tester.view.resetDevicePixelRatio());
     tester.view.devicePixelRatio = 1;
     final String emoji = '👨‍👩‍👧‍👦';
-    final String firstHundred = List<String>.filled(100, emoji).join();
+    final String longReply =
+        'This reply keeps its complete message, including formatting, line '
+        'breaks, and emoji $emoji. It continues past the old preview limit.\n'
+        'This suffix remains visible.';
     final List<Post> replies = [
       _reply(
         'one',
-        'Short reply',
+        'Short **reply**',
         sentAt: DateTime.now().subtract(const Duration(minutes: 5)),
       ),
       _reply(
         'two',
-        '$firstHundred${emoji}hidden suffix',
+        longReply,
         sentAt: DateTime.now().subtract(const Duration(hours: 2)),
       ),
       Post(
@@ -46,11 +51,11 @@ void main() {
         channelId: 'channel',
         author: const PostAuthor(id: 'other', displayName: 'Other'),
         sentAt: DateTime.utc(2026),
-        message: '![image](https://example.test/x.png)',
+        message: '![image](/x.png)',
         attachments: const [
           PostAttachment(
             id: 'file',
-            name: 'secret-file.pdf',
+            name: 'report.pdf',
             size: 100,
             mimeType: 'application/pdf',
           ),
@@ -58,6 +63,7 @@ void main() {
       ),
     ];
     for (final double width in [390, 699, 700, 1119, 1120, 1280]) {
+      InboxItem? opened;
       tester.view.physicalSize = Size(width, 1400);
       await tester.pumpWidget(
         ProviderScope(
@@ -83,7 +89,7 @@ void main() {
               ).copyWith(textScaler: TextScaler.linear(2)),
               child: child!,
             ),
-            home: InboxPage(onOpenItem: (_) {}),
+            home: InboxPage(onOpenItem: (item) => opened = item),
           ),
         ),
       );
@@ -92,11 +98,13 @@ void main() {
       expect(separator, findsOneWidget);
       expect(
         tester.getTopLeft(separator).dy,
-        greaterThan(tester.getBottomLeft(find.byType(MattermostMarkdown)).dy),
+        greaterThan(tester.getBottomLeft(find.byType(MessageContent).first).dy),
       );
       expect(
         tester.getBottomLeft(separator).dy,
-        lessThan(tester.getTopLeft(find.text('Short reply')).dy),
+        lessThan(
+          tester.getTopLeft(find.text('Short reply', findRichText: true)).dy,
+        ),
       );
       final Finder replyTime = find.byKey(
         const ValueKey<String>('inbox-reply-time-one'),
@@ -112,13 +120,40 @@ void main() {
       );
       expect(
         tester.getBottomLeft(replyTime).dy,
-        lessThan(tester.getTopLeft(find.text('Short reply')).dy),
+        lessThan(
+          tester.getTopLeft(find.text('Short reply', findRichText: true)).dy,
+        ),
       );
-      expect(find.text('Short reply'), findsOneWidget);
-      expect(find.text('$firstHundred…'), findsOneWidget);
-      expect(find.textContaining('hidden suffix'), findsNothing);
-      expect(find.text('secret-file.pdf'), findsNothing);
-      expect(find.byType(MattermostMarkdown), findsOneWidget); // root only
+      expect(find.text('Short reply', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('This suffix remains visible.', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(find.byType(MessageContent), findsNWidgets(4));
+      expect(find.byType(MattermostMarkdown), findsNWidgets(4));
+      final List<MattermostMarkdown> rendered = tester
+          .widgetList<MattermostMarkdown>(find.byType(MattermostMarkdown))
+          .toList();
+      expect(rendered.map((markdown) => markdown.data), contains(longReply));
+      expect(
+        rendered.every((markdown) => !markdown.enableTextSelection),
+        isTrue,
+      );
+      expect(
+        rendered.every((markdown) => markdown.serverUrl == _session.serverUrl),
+        isTrue,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is NetworkImage &&
+              (widget.image as NetworkImage).url ==
+                  'https://chat.example.test/x.png',
+        ),
+        findsOneWidget,
+      );
       expect(find.byType(MessageAvatar), findsNWidgets(4));
       final double avatarCenter = tester
           .getCenter(find.byType(MessageAvatar).first)
@@ -152,7 +187,10 @@ void main() {
           contentStart,
         );
       }
-      expect(tester.getTopLeft(find.text('Short reply')).dx, contentStart);
+      expect(
+        tester.getTopLeft(find.text('Short reply', findRichText: true)).dx,
+        contentStart,
+      );
       for (final String id in ['one', 'two']) {
         final Finder dot = find.byKey(
           ValueKey<String>('inbox-reply-unread-$id'),
@@ -174,8 +212,67 @@ void main() {
         findsWidgets,
       );
       expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Short reply', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(opened?.key, 'thread:root');
     }
   });
+
+  for (final bool postponed in [false, true]) {
+    testWidgets('attachment-only replies render with postponed=$postponed', (
+      WidgetTester tester,
+    ) async {
+      final ThreadInboxItem item = _threadWithReplies([
+        Post(
+          id: 'attachment-only',
+          rootId: 'root',
+          channelId: 'channel',
+          author: const PostAuthor(id: 'other', displayName: 'Other'),
+          sentAt: DateTime.utc(2026),
+          message: '',
+          attachments: const [
+            PostAttachment(
+              id: 'report',
+              name: 'report.pdf',
+              size: 100,
+              mimeType: 'application/pdf',
+            ),
+          ],
+          richAttachments: const [
+            RichAttachment(title: 'Build result', text: '**Success**'),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSessionProvider.overrideWithValue(_session),
+            inboxRepositoryProvider.overrideWithValue(
+              _InboxRepository(
+                InboxSnapshot(
+                  newItems: postponed ? [] : [item],
+                  postponedItems: postponed ? [item] : [],
+                ),
+              ),
+            ),
+            postponedRepositoryProvider.overrideWithValue(
+              const _PostponedRepository(),
+            ),
+          ],
+          child: MaterialApp(home: InboxPage(onOpenItem: (_) {})),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (postponed) {
+        await tester.tap(find.text(InboxStrings.postponed));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(find.text('Build result', findRichText: true), findsOneWidget);
+      expect(find.text('Success', findRichText: true), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final (String name, int unreadReplies, bool postponed) in [
     ('unread thread', 10, false),

@@ -367,6 +367,7 @@ class _InboxItemCard extends ConsumerWidget {
             when latestReplies.isNotEmpty =>
           InboxThreadReplies(
             replies: latestReplies,
+            serverUrl: session?.serverUrl,
             unreadAfter: !isPostponed && !threadReadPending && thread.isUnread
                 ? thread.lastViewedAt
                 : null,

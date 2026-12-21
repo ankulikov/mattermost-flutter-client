@@ -59,16 +59,19 @@ the thread unread-message divider styling. Reply avatars align with the root
 avatar; reply timestamps and text align with the root's
 content column. Each reply shows a small author avatar,
 a muted timestamp above the message using the Threads relative-time formatter,
-and the first 100 Unicode grapheme clusters of its message as plain text, with
-an ellipsis when truncated. In New, each preview reply newer than the thread's
-inclusive last-viewed boundary has an accessible unread dot at its right edge
+and its complete content using the same shared `MessageContent` renderer as
+thread replies, including Markdown, emoji, inline images, rich cards, and file
+attachments. Relative links and images resolve against the active server.
+In New, each preview reply newer than the thread's inclusive last-viewed
+boundary has an accessible unread dot at its right edge
 when CRT reports unread replies. Read replies, threads awaiting read-count
 reconciliation, and Postponed previews omit the dot. Timestamps update once per
 minute while previews are mounted; times older than a day use the same date
-fallback as Threads.
-Whitespace is collapsed; reply images, attachments,
-rich cards, and Markdown rendering are omitted. The root keeps the full shared
-message renderer. Reply previews do not affect counters or read boundaries.
+fallback as Threads. Reply previews preserve whitespace and do not truncate
+content. They use the
+same card-opening interaction as the root, while links and attachment controls
+remain independently actionable. Reply previews do not affect counters or read
+boundaries.
 Server-provided Markdown and navigation targets keep the shared renderer's
 security rules.
 Action failures keep useful content visible and expose local failure feedback
