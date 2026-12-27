@@ -112,7 +112,7 @@ attention reason and matching group handle.
 | --- | --- | --- |
 | Followed thread | Unread CRT threads for each team | Update through the captured reply timestamp and acknowledge the root ID |
 | Channel root | Channel/member counters, then unread posts | Acknowledge the exact post ID in the viewed-post preference |
-| Direct or group-message root | Dialog counters, then unread posts | Acknowledge the exact bundled post IDs in one preference write |
+| Direct or group-message root | Dialog counters, then unread posts | Mark the whole dialog read through the channel-view API |
 | Postponed item | `postponed_messages` preferences, then posts by ID | No implicit completion |
 
 The repository loads all teams, their channels and memberships, unread followed
@@ -207,13 +207,22 @@ app navigation.
 
 Done captures the post IDs or thread reply timestamp represented by the tapped
 card. The Inbox immediately hides that content and applies the pending action to
-incoming snapshots. A dialog bundle keeps any newly arrived posts. A thread
-with a newer reply remains visible and its Updates block waits for fresh counts.
+incoming snapshots. A dialog action hides all bundles for that dialog while
+pending. A thread with a newer reply remains visible and its Updates block waits for fresh counts.
 
 The signed-in session serializes writes after any active refresh settles,
-including when the refresh fails. Channel and dialog actions save the exact
-post IDs in the viewed-post preference. These actions leave native channel
-unread state under Mattermost's channel-view behavior. Thread actions read the
+including when the refresh fails. Channel-root actions save the exact
+post ID in the viewed-post preference. Dialog-bundle actions instead call
+`POST /channels/members/{user_id}/view` to mark the whole direct or group-message
+chat read, without adding any post IDs to `inbox_viewed_posts`. This uses the
+server's processing-time boundary, so messages arriving before the request is
+processed may also be read. The operation also clears push notifications and
+updates the active channel, as specified by the
+[official channel-view API](https://github.com/mattermost/mattermost/blob/master/api/v4/source/channels.yaml).
+A follow-up refresh reconciles all dialog bundles and messages arriving after
+the server boundary; a failed refresh preserves the useful snapshot and exposes
+refresh failure. Existing selective-read preferences are cleaned up on a load
+that confirms the dialog is read. Thread actions read the
 current server boundary, advance it through the captured reply timestamp if
 needed, and store the root ID in the viewed-post preference. A follow-up
 refresh reconciles thread counters. A failed write restores still-unread

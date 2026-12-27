@@ -1019,33 +1019,70 @@ void main() {
     },
   );
 
-  test('acknowledges the exact posts in a direct-message bundle', () async {
-    final _InboxApi api = _emptyApi();
-    final _ViewedChannelPosts viewed = _ViewedChannelPosts(
-      <String, Set<String>>{},
-    );
-    final MattermostInboxRepository repository = MattermostInboxRepository(
-      api: api,
-      messageMapper: const MattermostMessageMapper(),
-      postponed: const _Postponed(),
-      viewedChannelPosts: viewed,
-      userGroupCache: _GroupCache(),
-    );
-    final InboxItem item = DirectMessageBundleInboxItem(
-      channelId: 'dm',
-      authorId: 'other',
-      automationClass: InboxAutomationClass.person,
-      messages: <InboxPostCandidate>[
-        _candidate('first', direct: true),
-        _candidate('second', direct: true),
-      ],
-    );
+  test(
+    'marks the entire dialog read without storing bundled post IDs',
+    () async {
+      final _InboxApi api = _emptyApi();
+      final _ViewedChannelPosts viewed = _ViewedChannelPosts(
+        <String, Set<String>>{},
+      );
+      final MattermostInboxRepository repository = MattermostInboxRepository(
+        api: api,
+        messageMapper: const MattermostMessageMapper(),
+        postponed: const _Postponed(),
+        viewedChannelPosts: viewed,
+        userGroupCache: _GroupCache(),
+      );
+      final InboxItem item = DirectMessageBundleInboxItem(
+        channelId: 'dm',
+        authorId: 'other',
+        automationClass: InboxAutomationClass.person,
+        messages: <InboxPostCandidate>[
+          _candidate('first', direct: true),
+          _candidate('second', direct: true),
+        ],
+      );
 
-    await repository.markRead(session: session, item: item);
+      await repository.markRead(session: session, item: item);
 
-    expect(api.viewedChannelId, isNull);
-    expect(viewed.values['dm'], <String>{'first', 'second'});
-  });
+      expect(api.viewedChannelId, 'dm');
+      expect(viewed.values, isEmpty);
+    },
+  );
+
+  test(
+    'failed dialog read leaves selective-read preferences unchanged',
+    () async {
+      final _InboxApi api = _emptyApi()
+        ..viewChannelError = StateError('read failed');
+      final _ViewedChannelPosts viewed = _ViewedChannelPosts(
+        <String, Set<String>>{
+          'dm': <String>{'old'},
+        },
+      );
+      final MattermostInboxRepository repository = MattermostInboxRepository(
+        api: api,
+        messageMapper: const MattermostMessageMapper(),
+        postponed: const _Postponed(),
+        viewedChannelPosts: viewed,
+        userGroupCache: _GroupCache(),
+      );
+      final InboxItem item = DirectMessageBundleInboxItem(
+        channelId: 'dm',
+        authorId: 'other',
+        automationClass: InboxAutomationClass.person,
+        messages: <InboxPostCandidate>[_candidate('new', direct: true)],
+      );
+      await expectLater(
+        repository.markRead(session: session, item: item),
+        throwsStateError,
+      );
+      expect(viewed.values, <String, Set<String>>{
+        'dm': <String>{'old'},
+      });
+      expect(api.viewedChannelId, isNull);
+    },
+  );
 
   test('cleans a stale viewed-post preference after restart', () async {
     final _InboxApi api = _InboxApi(
@@ -1593,6 +1630,7 @@ final class _InboxApi extends Fake implements MattermostApi {
   final bool failUserLookup;
   final List<String> unreadChannelIds = <String>[];
   String? viewedChannelId;
+  Object? viewChannelError;
   String? readThreadId;
   String? readTeamId;
   int? readTimestamp;
@@ -1714,6 +1752,8 @@ final class _InboxApi extends Fake implements MattermostApi {
     required String channelId,
     String? previousChannelId,
   }) async {
+    final Object? error = viewChannelError;
+    if (error != null) throw error;
     viewedChannelId = channelId;
   }
 

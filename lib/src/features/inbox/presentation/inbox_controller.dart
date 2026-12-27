@@ -560,8 +560,28 @@ final class InboxController extends AsyncNotifier<InboxViewState> {
         final InboxSnapshot snapshot = succeeded
             ? _withoutReadItems(current._sourceSnapshot, <InboxItem>[item])
             : current._sourceSnapshot;
-        if (succeeded) _individuallyViewedPostIds.addAll(item.postIds);
-        if (item is ThreadInboxItem) _realtimeRefreshQueued = true;
+        if (succeeded) {
+          _individuallyViewedPostIds.addAll(item.postIds);
+          if (item is DirectMessageBundleInboxItem) {
+            // Suppress queued edits for every bundle cleared by this dialog
+            // read, including bundles from other senders.
+            _individuallyViewedPostIds.addAll(
+              current._sourceSnapshot.newItems
+                  .whereType<DirectMessageBundleInboxItem>()
+                  .where(
+                    (DirectMessageBundleInboxItem bundle) =>
+                        bundle.channelId == item.channelId,
+                  )
+                  .expand(
+                    (DirectMessageBundleInboxItem bundle) => bundle.postIds,
+                  ),
+            );
+          }
+        }
+        if (item is ThreadInboxItem ||
+            (succeeded && item is DirectMessageBundleInboxItem)) {
+          _realtimeRefreshQueued = true;
+        }
         final InboxCounters counters = _countersFor(snapshot);
         state = AsyncData(
           current.copyWith(
@@ -738,6 +758,10 @@ InboxSnapshot _withoutReadItems(InboxSnapshot source, List<InboxItem> reads) {
   final Set<String> postIds = reads
       .expand((InboxItem item) => item.postIds)
       .toSet();
+  final Set<String> readDialogIds = reads
+      .whereType<DirectMessageBundleInboxItem>()
+      .map((DirectMessageBundleInboxItem item) => item.channelId)
+      .toSet();
   final Map<String, DateTime> threadCutoffs = <String, DateTime>{};
   for (final ThreadInboxItem item in reads.whereType<ThreadInboxItem>()) {
     final DateTime? previous = threadCutoffs[item.thread.id];
@@ -756,6 +780,7 @@ InboxSnapshot _withoutReadItems(InboxSnapshot source, List<InboxItem> reads) {
       case ChannelPostInboxItem():
         if (!postIds.contains(item.post.id)) items.add(item);
       case DirectMessageBundleInboxItem():
+        if (readDialogIds.contains(item.channelId)) continue;
         final Set<String> retained = item.postIds.toSet()..removeAll(postIds);
         if (retained.isNotEmpty) {
           items.add(
