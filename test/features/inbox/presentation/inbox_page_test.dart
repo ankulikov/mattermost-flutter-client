@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mattermost_flutter/src/domain/models/auth_session.dart';
 import 'package:mattermost_flutter/src/domain/models/channel.dart';
 import 'package:mattermost_flutter/src/domain/models/post.dart';
+import 'package:mattermost_flutter/src/domain/models/rich_attachment.dart';
 import 'package:mattermost_flutter/src/domain/models/thread.dart';
 import 'package:mattermost_flutter/src/features/inbox/domain/models/inbox_candidate.dart';
 import 'package:mattermost_flutter/src/features/inbox/domain/models/inbox_counters.dart';
@@ -17,10 +18,394 @@ import 'package:mattermost_flutter/src/features/inbox/domain/repositories/postpo
 import 'package:mattermost_flutter/src/features/inbox/presentation/inbox_page.dart';
 import 'package:mattermost_flutter/src/features/inbox/presentation/inbox_strings.dart';
 import 'package:mattermost_flutter/src/ui/messages/mattermost_markdown.dart';
+import 'package:mattermost_flutter/src/ui/messages/widgets/message_content.dart';
 import 'package:mattermost_flutter/src/ui/messages/widgets/message_primitives.dart';
 import 'package:mattermost_flutter/src/ui/ui_providers.dart';
 
 void main() {
+  testWidgets('thread cards render recent replies at adaptive widths', (
+    WidgetTester tester,
+  ) async {
+    addTearDown(() => tester.view.resetPhysicalSize());
+    addTearDown(() => tester.view.resetDevicePixelRatio());
+    tester.view.devicePixelRatio = 1;
+    final String emoji = '👨‍👩‍👧‍👦';
+    final String longReply =
+        'This reply keeps its complete message, including formatting, line '
+        'breaks, and emoji $emoji. It continues past the old preview limit.\n'
+        'This suffix remains visible.';
+    final List<Post> replies = [
+      _reply(
+        'one',
+        'Short **reply**',
+        sentAt: DateTime.now().subtract(const Duration(minutes: 5)),
+      ),
+      _reply(
+        'two',
+        longReply,
+        sentAt: DateTime.now().subtract(const Duration(hours: 2)),
+      ),
+      Post(
+        id: 'three',
+        rootId: 'root',
+        channelId: 'channel',
+        author: const PostAuthor(id: 'other', displayName: 'Other'),
+        sentAt: DateTime.utc(2026),
+        message: '![image](/x.png)',
+        attachments: const [
+          PostAttachment(
+            id: 'file',
+            name: 'report.pdf',
+            size: 100,
+            mimeType: 'application/pdf',
+          ),
+        ],
+      ),
+    ];
+    for (final double width in [390, 699, 700, 1119, 1120, 1280]) {
+      InboxItem? opened;
+      tester.view.physicalSize = Size(width, 1400);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey(width),
+          overrides: [
+            authSessionProvider.overrideWithValue(_session),
+            inboxRepositoryProvider.overrideWithValue(
+              _InboxRepository(
+                InboxSnapshot(newItems: [_threadWithReplies(replies)]),
+              ),
+            ),
+            postponedRepositoryProvider.overrideWithValue(
+              const _PostponedRepository(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(
+              brightness: width < 700 ? Brightness.light : Brightness.dark,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: InboxPage(onOpenItem: (item) => opened = item),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final Finder separator = find.text(InboxStrings.recentMessages(3));
+      expect(separator, findsOneWidget);
+      expect(
+        tester.getTopLeft(separator).dy,
+        greaterThan(tester.getBottomLeft(find.byType(MessageContent).first).dy),
+      );
+      expect(
+        tester.getBottomLeft(separator).dy,
+        lessThan(
+          tester.getTopLeft(find.text('Short reply', findRichText: true)).dy,
+        ),
+      );
+      final Finder replyTime = find.byKey(
+        const ValueKey<String>('inbox-reply-time-one'),
+      );
+      expect(tester.widget<Text>(replyTime).data, '5 minutes ago');
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey<String>('inbox-reply-time-two')),
+            )
+            .data,
+        '2 hours ago',
+      );
+      expect(
+        tester.getBottomLeft(replyTime).dy,
+        lessThan(
+          tester.getTopLeft(find.text('Short reply', findRichText: true)).dy,
+        ),
+      );
+      expect(find.text('Short reply', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('This suffix remains visible.', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(find.byType(MessageContent), findsNWidgets(4));
+      expect(find.byType(MattermostMarkdown), findsNWidgets(4));
+      final List<MattermostMarkdown> rendered = tester
+          .widgetList<MattermostMarkdown>(find.byType(MattermostMarkdown))
+          .toList();
+      expect(rendered.map((markdown) => markdown.data), contains(longReply));
+      expect(
+        rendered.every((markdown) => !markdown.enableTextSelection),
+        isTrue,
+      );
+      expect(
+        rendered.every((markdown) => markdown.serverUrl == _session.serverUrl),
+        isTrue,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is NetworkImage &&
+              (widget.image as NetworkImage).url ==
+                  'https://chat.example.test/x.png',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(MessageAvatar), findsNWidgets(4));
+      final double avatarCenter = tester
+          .getCenter(find.byType(MessageAvatar).first)
+          .dx;
+      final double contentStart = tester
+          .getTopLeft(
+            find.byKey(const ValueKey<String>('inbox-source-thread:root')),
+          )
+          .dx;
+      for (final Post reply in replies) {
+        final Finder replyRow = find.byKey(
+          ValueKey<String>('inbox-reply-${reply.id}'),
+        );
+        expect(
+          tester
+              .getCenter(
+                find.descendant(
+                  of: replyRow,
+                  matching: find.byType(MessageAvatar),
+                ),
+              )
+              .dx,
+          avatarCenter,
+        );
+        expect(
+          tester
+              .getTopLeft(
+                find.byKey(ValueKey<String>('inbox-reply-time-${reply.id}')),
+              )
+              .dx,
+          contentStart,
+        );
+      }
+      expect(
+        tester.getTopLeft(find.text('Short reply', findRichText: true)).dx,
+        contentStart,
+      );
+      for (final String id in ['one', 'two']) {
+        final Finder dot = find.byKey(
+          ValueKey<String>('inbox-reply-unread-$id'),
+        );
+        final Finder row = find.byKey(ValueKey<String>('inbox-reply-$id'));
+        expect(dot, findsOneWidget);
+        expect(tester.getRect(dot).right, tester.getRect(row).right);
+        expect(
+          tester.getRect(dot).left,
+          greaterThan(tester.getTopLeft(replyTime).dx),
+        );
+      }
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-three')),
+        findsNothing,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(InboxStrings.unreadReply)),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Short reply', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(opened?.key, 'thread:root');
+    }
+  });
+
+  for (final bool postponed in [false, true]) {
+    testWidgets('attachment-only replies render with postponed=$postponed', (
+      WidgetTester tester,
+    ) async {
+      final ThreadInboxItem item = _threadWithReplies([
+        Post(
+          id: 'attachment-only',
+          rootId: 'root',
+          channelId: 'channel',
+          author: const PostAuthor(id: 'other', displayName: 'Other'),
+          sentAt: DateTime.utc(2026),
+          message: '',
+          attachments: const [
+            PostAttachment(
+              id: 'report',
+              name: 'report.pdf',
+              size: 100,
+              mimeType: 'application/pdf',
+            ),
+          ],
+          richAttachments: const [
+            RichAttachment(title: 'Build result', text: '**Success**'),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSessionProvider.overrideWithValue(_session),
+            inboxRepositoryProvider.overrideWithValue(
+              _InboxRepository(
+                InboxSnapshot(
+                  newItems: postponed ? [] : [item],
+                  postponedItems: postponed ? [item] : [],
+                ),
+              ),
+            ),
+            postponedRepositoryProvider.overrideWithValue(
+              const _PostponedRepository(),
+            ),
+          ],
+          child: MaterialApp(home: InboxPage(onOpenItem: (_) {})),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (postponed) {
+        await tester.tap(find.text(InboxStrings.postponed));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(find.text('Build result', findRichText: true), findsOneWidget);
+      expect(find.text('Success', findRichText: true), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (String name, int unreadReplies, bool postponed) in [
+    ('unread thread', 10, false),
+    ('read thread', 0, false),
+    ('postponed thread', 10, true),
+  ]) {
+    testWidgets('reply dots respect the inclusive read boundary in $name', (
+      WidgetTester tester,
+    ) async {
+      final DateTime boundary = DateTime.utc(2026, 9, 3);
+      final ThreadInboxItem item = ThreadInboxItem(
+        thread: FollowedThread(
+          root: _post('root', 'Thread root'),
+          replyCount: 20,
+          lastReplyAt: boundary.add(const Duration(milliseconds: 1)),
+          lastViewedAt: boundary,
+          unreadReplies: unreadReplies,
+          unreadMentions: 2,
+        ),
+        channel: _channel(),
+        teamId: 'team',
+        latestReplies: [
+          _reply(
+            'before',
+            'Read before',
+            sentAt: boundary.subtract(const Duration(milliseconds: 1)),
+          ),
+          _reply('at', 'Read at boundary', sentAt: boundary),
+          _reply(
+            'after',
+            'After boundary',
+            sentAt: boundary.add(const Duration(milliseconds: 1)),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSessionProvider.overrideWithValue(_session),
+            inboxRepositoryProvider.overrideWithValue(
+              _InboxRepository(
+                InboxSnapshot(
+                  newItems: postponed ? [] : [item],
+                  postponedItems: postponed ? [item] : [],
+                ),
+              ),
+            ),
+            postponedRepositoryProvider.overrideWithValue(
+              const _PostponedRepository(),
+            ),
+          ],
+          child: MaterialApp(home: InboxPage(onOpenItem: (_) {})),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (postponed) {
+        await tester.tap(find.text(InboxStrings.postponed));
+        await tester.pumpAndSettle();
+        expect(find.text('Has'), findsNothing);
+      }
+      expect(find.text('Read before'), findsOneWidget);
+      expect(find.text('Read at boundary'), findsOneWidget);
+      expect(find.text('After boundary'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-before')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-at')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('inbox-reply-unread-after')),
+        unreadReplies > 0 && !postponed ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
+  testWidgets(
+    'realtime preview refresh preserves replies while loading or failing',
+    (WidgetTester tester) async {
+      final StreamController<InboxRealtimeEvent> realtime = StreamController();
+      addTearDown(realtime.close);
+      final Completer<InboxSnapshot> refresh = Completer();
+      final _SequencedInboxRepository repository = _SequencedInboxRepository(
+        [
+          () async => InboxSnapshot(
+            newItems: [
+              _threadWithReplies([_reply('old', 'Earlier reply')]),
+            ],
+          ),
+          () => refresh.future,
+          () async => throw StateError('offline'),
+        ],
+        counters: InboxCounters.empty,
+        realtime: realtime.stream,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authSessionProvider.overrideWithValue(_session),
+            inboxRepositoryProvider.overrideWithValue(repository),
+            postponedRepositoryProvider.overrideWithValue(
+              const _PostponedRepository(),
+            ),
+          ],
+          child: MaterialApp(home: InboxPage(onOpenItem: (_) {})),
+        ),
+      );
+      await tester.pumpAndSettle();
+      realtime.add(const InboxRefreshRequired());
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Earlier reply'), findsOneWidget);
+      refresh.complete(
+        InboxSnapshot(
+          newItems: [
+            _threadWithReplies([_reply('new', 'Latest reply')]),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Earlier reply'), findsNothing);
+      expect(find.text('Latest reply'), findsOneWidget);
+      expect(find.text(InboxStrings.recentMessages(1)), findsOneWidget);
+      realtime.add(const InboxRefreshRequired());
+      await tester.pumpAndSettle();
+      expect(find.text('Latest reply'), findsOneWidget);
+      expect(find.text(InboxStrings.refreshFailed), findsOneWidget);
+      expect(repository.loadCalls, 3);
+    },
+  );
+
   testWidgets('shows stored tab counts while the first snapshot is loading', (
     WidgetTester tester,
   ) async {
@@ -307,7 +692,7 @@ void main() {
             .data,
         'Town Square',
       );
-      expect(find.text('new replies, last one at'), findsOneWidget);
+      expect(find.text('new mention'), findsOneWidget);
       expect(find.text('messages since'), findsOneWidget);
       expect(find.text('new messages, last one at'), findsNothing);
       final Finder dmSinceDate = find.byKey(
@@ -320,24 +705,10 @@ void main() {
         find.descendant(of: dmSinceDate, matching: find.text(firstMessageDate)),
         findsOneWidget,
       );
-      expect(find.text('mentioned'), findsNWidgets(3));
-      expect(find.text('You'), findsNWidgets(2));
-      expect(find.text('@dev-team'), findsNWidgets(2));
+      expect(find.text('mentioned'), findsNWidgets(2));
+      expect(find.text('You'), findsOneWidget);
+      expect(find.text('@dev-team'), findsOneWidget);
       expect(find.text('New post in a channel'), findsOneWidget);
-      expect(
-        tester
-            .getTopLeft(
-              find.byKey(
-                const ValueKey<String>('inbox-update-tag-thread:root-0-0'),
-              ),
-            )
-            .dx,
-        tester
-            .getTopLeft(
-              find.byKey(const ValueKey<String>('inbox-source-thread:root')),
-            )
-            .dx,
-      );
       expect(find.byType(Card), findsNWidgets(5));
       expect(find.byType(MattermostMarkdown), findsNWidgets(5));
       expect(
@@ -347,8 +718,12 @@ void main() {
         contains('**latest DM**'),
       );
       expect(
-        find.byKey(const ValueKey<String>('inbox-update-tag-thread:root-0-0')),
+        find.byKey(const ValueKey<String>('inbox-updates-thread:root')),
         findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('thread-participant-summary-root')),
+        findsNothing,
       );
       expect(
         find.byKey(
@@ -356,47 +731,6 @@ void main() {
         ),
         findsOneWidget,
       );
-      final Finder threadCount = find.byKey(
-        const ValueKey<String>('inbox-update-tag-thread:root-0-0'),
-      );
-      final Finder threadTimestamp = find.byKey(
-        const ValueKey<String>('inbox-update-trailing-tag-thread:root-0-0'),
-      );
-      expect(
-        find
-            .ancestor(of: threadCount, matching: find.byType(Wrap))
-            .evaluate()
-            .single,
-        same(
-          find
-              .ancestor(of: threadTimestamp, matching: find.byType(Wrap))
-              .evaluate()
-              .single,
-        ),
-      );
-      expect(
-        find.byKey(const ValueKey<String>('unread-post:mention')),
-        findsNothing,
-      );
-      expect(
-        tester
-            .widget<DecoratedBox>(
-              find.descendant(
-                of: find.byKey(
-                  const ValueKey<String>('inbox-update-tag-thread:root-1-0'),
-                ),
-                matching: find.byType(DecoratedBox),
-              ),
-            )
-            .decoration,
-        isA<BoxDecoration>().having(
-          (BoxDecoration decoration) => decoration.color,
-          'tag background',
-          isNotNull,
-        ),
-      );
-      expect(find.text('3'), findsOneWidget);
-      expect(find.text('2'), findsOneWidget);
       expect(find.text(InboxStrings.read), findsNWidgets(5));
       expect(find.text(InboxStrings.postpone), findsNWidgets(5));
 
@@ -463,7 +797,7 @@ void main() {
   );
 
   testWidgets(
-    'omits mention update for a direct thread without an explicit mention',
+    'uses the CRT mention count for a direct thread without specific labels',
     (WidgetTester tester) async {
       final ThreadInboxItem item = ThreadInboxItem(
         thread: FollowedThread(
@@ -502,9 +836,135 @@ void main() {
         find.descendant(of: updates, matching: find.text('mentioned')),
         findsNothing,
       );
-      expect(find.text('new reply, last one at'), findsOneWidget);
+      expect(find.text('new mention'), findsOneWidget);
+      expect(
+        find.byKey(
+          const ValueKey<String>('inbox-update-tag-thread:direct-root-0-0'),
+        ),
+        findsOneWidget,
+      );
     },
   );
+
+  for (final (String name, InboxThreadMentionDetails? details, int count) in [
+    (
+      'mixed',
+      InboxThreadMentionDetails(
+        groupMentionHandles: const ['@boys'],
+        unclassifiedCount: 1,
+      ),
+      2,
+    ),
+    ('generic only', InboxThreadMentionDetails(unclassifiedCount: 1), 1),
+    ('missing details', null, 2),
+    ('specific only', InboxThreadMentionDetails(mentionsCurrentUser: true), 2),
+    ('unread replies only', null, 0),
+  ]) {
+    testWidgets('shows only the highlighted mention count for $name', (
+      WidgetTester tester,
+    ) async {
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1;
+      final ThreadInboxItem item = ThreadInboxItem(
+        thread: FollowedThread(
+          root: _post('root', 'Root message'),
+          replyCount: 5,
+          lastReplyAt: DateTime.utc(2026, 9, 4),
+          lastViewedAt: DateTime.utc(2026, 9, 3),
+          unreadReplies: 5,
+          unreadMentions: count,
+          participants: List<PostAuthor>.generate(
+            6,
+            (int index) => PostAuthor(
+              id: 'participant-$index',
+              displayName: 'Participant $index',
+            ),
+          ),
+        ),
+        channel: _channel(),
+        teamId: 'team',
+        unreadMentionDetails: details,
+      );
+      for (final double width in [390, 1280]) {
+        tester.view.physicalSize = Size(width, 1000);
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey(width),
+            overrides: [
+              authSessionProvider.overrideWithValue(_session),
+              inboxRepositoryProvider.overrideWithValue(
+                _InboxRepository(InboxSnapshot(newItems: [item])),
+              ),
+              postponedRepositoryProvider.overrideWithValue(
+                const _PostponedRepository(),
+              ),
+            ],
+            child: MaterialApp(
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(2)),
+                child: child!,
+              ),
+              home: InboxPage(onOpenItem: (_) {}),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('5 new replies'), findsNothing);
+        expect(find.text('new replies, last one at'), findsNothing);
+        expect(find.text('You'), findsNothing);
+        expect(find.text('mentioned'), findsNothing);
+        expect(find.text('@boys'), findsNothing);
+        expect(find.text('Has mentions'), findsNothing);
+        expect(find.byType(MessageAvatar), findsOneWidget); // root only
+        expect(find.text('+3'), findsNothing);
+        final Finder updates = find.byKey(
+          const ValueKey<String>('inbox-updates-thread:root'),
+        );
+        if (count > 0) {
+          expect(updates, findsOneWidget);
+          expect(find.text('Has'), findsNothing);
+          expect(find.text('has'), findsNothing);
+          final Finder noun = find.text(
+            count == 1 ? 'new mention' : 'new mentions',
+          );
+          expect(noun, findsOneWidget);
+          expect(
+            find.ancestor(of: noun, matching: find.byType(DecoratedBox)),
+            findsNothing,
+          );
+          final Finder counter = find.byKey(
+            const ValueKey<String>('inbox-update-tag-thread:root-0-0'),
+          );
+          final Finder label = find.descendant(
+            of: counter,
+            matching: find.text('$count'),
+          );
+          expect(label, findsOneWidget);
+          final ColorScheme colors = Theme.of(
+            tester.element(counter),
+          ).colorScheme;
+          final DecoratedBox highlight = tester.widget<DecoratedBox>(
+            find.descendant(of: counter, matching: find.byType(DecoratedBox)),
+          );
+          expect(
+            (highlight.decoration as BoxDecoration).color,
+            colors.primaryContainer,
+          );
+          expect(
+            tester.widget<Text>(label).style?.color,
+            colors.onPrimaryContainer,
+          );
+        } else {
+          expect(updates, findsNothing);
+          expect(find.text('new mentions'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
 
   testWidgets('shows exact message counts on both Inbox tabs', (
     WidgetTester tester,
@@ -849,6 +1309,29 @@ final AuthSession _session = AuthSession(
   username: 'me',
 );
 
+Post _reply(String id, String message, {DateTime? sentAt}) => Post(
+  id: id,
+  rootId: 'root',
+  channelId: 'channel',
+  author: const PostAuthor(id: 'other', displayName: 'Other'),
+  sentAt: sentAt ?? DateTime.utc(2026),
+  message: message,
+);
+
+ThreadInboxItem _threadWithReplies(List<Post> replies) => ThreadInboxItem(
+  thread: FollowedThread(
+    root: _post('root', 'Thread root'),
+    replyCount: 20,
+    lastReplyAt: DateTime.utc(2026, 9, 4),
+    lastViewedAt: DateTime.utc(2026),
+    unreadReplies: 4,
+    unreadMentions: 0,
+  ),
+  channel: _channel(),
+  teamId: 'team',
+  latestReplies: replies,
+);
+
 List<InboxItem> _items() {
   final InboxPostCandidate channel = _candidate(
     'channel',
@@ -970,7 +1453,15 @@ final class _InboxRepository extends InboxRepository {
 }
 
 final class _SequencedInboxRepository extends InboxRepository {
-  _SequencedInboxRepository(this.results, {required this.counters});
+  _SequencedInboxRepository(
+    this.results, {
+    required this.counters,
+    this.realtime = const Stream<InboxRealtimeEvent>.empty(),
+  });
+
+  final Stream<InboxRealtimeEvent> realtime;
+  @override
+  Stream<InboxRealtimeEvent> watch({required AuthSession session}) => realtime;
 
   final List<Future<InboxSnapshot> Function()> results;
   final InboxCounters counters;
