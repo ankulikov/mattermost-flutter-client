@@ -254,6 +254,100 @@ void main() {
     },
   );
 
+  for (final bool succeeds in <bool>[true, false]) {
+    test(
+      'DM Done hides every sender bundle and restores on failure ($succeeds)',
+      () async {
+        DirectMessageBundleInboxItem bundle(
+          String channelId,
+          String authorId,
+        ) => DirectMessageBundleInboxItem(
+          channelId: channelId,
+          authorId: authorId,
+          automationClass: InboxAutomationClass.person,
+          messages: <InboxPostCandidate>[_candidate('$channelId-$authorId')],
+        );
+        final InboxItem first = bundle('channel', 'first');
+        final InboxItem second = bundle('channel', 'second');
+        final InboxItem other = bundle('other-dm', 'third');
+        final StreamController<InboxRealtimeEvent> realtime =
+            StreamController<InboxRealtimeEvent>(sync: true);
+        addTearDown(realtime.close);
+        final Completer<void> write = Completer<void>();
+        final Completer<InboxSnapshot> readback = Completer<InboxSnapshot>();
+        final _InboxRepository repository = _InboxRepository(
+          <Future<InboxSnapshot> Function()>[
+            () async =>
+                InboxSnapshot(newItems: <InboxItem>[first, second, other]),
+            () => readback.future,
+          ],
+          realtime: realtime.stream,
+        )..markReadGate = write;
+        final provider = _provider(repository);
+        final ProviderContainer container = ProviderContainer()
+          ..listen(provider, (_, _) {});
+        addTearDown(container.dispose);
+        await _waitForInitialLoad(container, provider);
+        final Future<bool> done = container
+            .read(provider.notifier)
+            .markRead(first);
+        expect(
+          container
+              .read(provider)
+              .requireValue
+              .snapshot
+              .newItems
+              .map((InboxItem item) => item.postIds),
+          <List<String>>[other.postIds],
+        );
+        if (succeeds) {
+          realtime.add(
+            InboxPostChanged(
+              postId: 'channel-second',
+              candidate: _candidate('channel-second'),
+            ),
+          );
+          write.complete();
+        } else {
+          write.completeError(StateError('read failed'));
+        }
+        expect(await done, succeeds);
+        expect(
+          container
+              .read(provider)
+              .requireValue
+              .snapshot
+              .newItems
+              .map((InboxItem item) => item.postIds),
+          succeeds
+              ? <List<String>>[other.postIds]
+              : <List<String>>[first.postIds, second.postIds, other.postIds],
+        );
+        if (succeeds) {
+          await _waitUntil(() => repository.loadCalls == 2);
+          readback.completeError(StateError('refresh failed'));
+          await _waitUntil(
+            () =>
+                container.read(provider).requireValue.refreshStatus
+                    is OperationFailed,
+          );
+          expect(
+            container
+                .read(provider)
+                .requireValue
+                .snapshot
+                .newItems
+                .map((InboxItem item) => item.postIds),
+            <List<String>>[other.postIds],
+          );
+        } else {
+          expect(repository.loadCalls, 1);
+          expect(container.read(provider).requireValue.readFailureCount, 1);
+        }
+      },
+    );
+  }
+
   test('mark read preserves other posts in the same channel', () async {
     final InboxPostCandidate first = _candidate('first');
     final InboxPostCandidate second = _candidate('second');
@@ -321,9 +415,10 @@ void main() {
   });
 
   test(
-    'Done during refresh preserves new messages in the same bundle',
+    'DM Done during refresh clears the dialog and reconciles later arrivals',
     () async {
       final Completer<InboxSnapshot> refresh = Completer<InboxSnapshot>();
+      final Completer<InboxSnapshot> readback = Completer<InboxSnapshot>();
       final InboxPostCandidate first = _candidate('first');
       final InboxPostCandidate second = _candidate('second');
       DirectMessageBundleInboxItem bundle(List<InboxPostCandidate> messages) =>
@@ -338,6 +433,7 @@ void main() {
         <Future<InboxSnapshot> Function()>[
           () async => InboxSnapshot(newItems: <InboxItem>[tapped]),
           () => refresh.future,
+          () => readback.future,
         ],
       );
       final provider = _provider(repository);
@@ -362,6 +458,19 @@ void main() {
       await refreshing;
       expect(await done, isTrue);
       expect(repository.markedRead, same(tapped));
+      expect(container.read(provider).requireValue.snapshot.newItems, isEmpty);
+      await _waitUntil(() => repository.loadCalls == 3);
+      readback.complete(
+        InboxSnapshot(
+          newItems: <InboxItem>[
+            bundle(<InboxPostCandidate>[second]),
+          ],
+        ),
+      );
+      await _waitUntil(
+        () =>
+            container.read(provider).requireValue.snapshot.newItems.isNotEmpty,
+      );
       expect(
         container.read(provider).requireValue.snapshot.newItems.single.postIds,
         <String>['second'],

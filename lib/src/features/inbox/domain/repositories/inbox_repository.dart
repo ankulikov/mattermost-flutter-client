@@ -31,6 +31,7 @@ abstract class InboxRepository {
   void reconnectRealtime() {}
 
   /// Acknowledges the posts or thread activity represented by [item].
+  /// Dialog bundles mark their entire channel read at the server boundary.
   Future<void> markRead({
     required AuthSession session,
     required InboxItem item,

@@ -1108,6 +1108,12 @@ final class MattermostInboxRepository extends InboxRepository {
       DirectMessageBundleInboxItem(:final channelId) => channelId,
       ThreadInboxItem(:final thread) => thread.channelId,
     };
+    if (item is DirectMessageBundleInboxItem) {
+      await _api.viewChannel(userId: session.userId, channelId: channelId);
+      // Old selective-read preferences are removed on the next authoritative
+      // load once the channel counters confirm that the dialog is read.
+      return;
+    }
     if (item is ThreadInboxItem) {
       final int cutoff = item.thread.lastReplyAt.millisecondsSinceEpoch;
       final MattermostUserThreadDto? latest = await _api.getUserThread(
