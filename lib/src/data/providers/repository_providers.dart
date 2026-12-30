@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mattermost_flutter/src/data/api/dto/mattermost_dtos.dart';
 import 'package:mattermost_flutter/src/data/api/mattermost_api.dart';
 import 'package:mattermost_flutter/src/data/mappers/mattermost_message_mapper.dart';
 import 'package:mattermost_flutter/src/data/platform/in_app_webview_sso_browser_gateway.dart';
+import 'package:mattermost_flutter/src/data/platform/linux_sso_browser_gateway.dart';
 import 'package:mattermost_flutter/src/data/providers/infrastructure_providers.dart';
 import 'package:mattermost_flutter/src/data/providers/session_providers.dart';
 import 'package:mattermost_flutter/src/data/repositories/api_attachment_repository.dart';
@@ -27,6 +29,7 @@ import 'package:mattermost_flutter/src/domain/repositories/rich_attachment_optio
 import 'package:mattermost_flutter/src/domain/repositories/thread_repository.dart';
 import 'package:mattermost_flutter/src/domain/repositories/user_repository.dart';
 import 'package:mattermost_flutter/src/domain/services/realtime_connection_service.dart';
+import 'package:mattermost_flutter/src/domain/services/sso_browser_gateway.dart';
 import 'package:mattermost_flutter/src/features/channel_members/data/mattermost_channel_members_repository.dart';
 import 'package:mattermost_flutter/src/features/channel_members/domain/channel_members_repository.dart';
 import 'package:mattermost_flutter/src/features/drafts/data/mattermost_draft_realtime.dart';
@@ -92,6 +95,16 @@ final macosSsoWebViewPresenterProvider = Provider<SsoWebViewPresenter?>(
   (Ref ref) => null,
 );
 
+final Provider<SsoBrowserGateway> ssoBrowserGatewayProvider =
+    Provider<SsoBrowserGateway>((Ref ref) {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+        return LinuxSsoBrowserGateway();
+      }
+      return InAppWebViewSsoBrowserGateway(
+        macosWebViewPresenter: ref.watch(macosSsoWebViewPresenterProvider),
+      );
+    });
+
 final Provider<MattermostAuthRepository> mattermostAuthRepositoryProvider =
     Provider<MattermostAuthRepository>((Ref ref) {
       return MattermostAuthRepository(
@@ -99,9 +112,7 @@ final Provider<MattermostAuthRepository> mattermostAuthRepositoryProvider =
         activeAccount: ref.watch(activeAccountContextProvider),
         clientFactory: ref.watch(mattermostApiClientFactoryProvider),
         serverSsoDiscovery: ApiServerSsoDiscovery(),
-        ssoBrowserGateway: InAppWebViewSsoBrowserGateway(
-          macosWebViewPresenter: ref.watch(macosSsoWebViewPresenterProvider),
-        ),
+        ssoBrowserGateway: ref.watch(ssoBrowserGatewayProvider),
       );
     });
 

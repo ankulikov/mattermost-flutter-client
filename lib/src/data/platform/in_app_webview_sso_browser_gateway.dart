@@ -89,7 +89,9 @@ final class InAppWebViewSsoBrowserGateway implements SsoBrowserGateway {
       'is_web': kIsWeb,
     });
     final bool isMacos = defaultTargetPlatform == TargetPlatform.macOS;
-    if (kIsWeb || (isMacos && _macosWebViewPresenter == null)) {
+    if (kIsWeb ||
+        defaultTargetPlatform == TargetPlatform.linux ||
+        (isMacos && _macosWebViewPresenter == null)) {
       _diagnostics.event('sso.authenticate.rejected', <String, Object?>{
         'reason': SsoBrowserFailureKind.browserUnavailable.name,
       });

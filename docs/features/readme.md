@@ -1,7 +1,7 @@
 # Architecture and feature guide
 
-Mattermost Flutter is a network-first client for Android, iOS, Web, macOS, and
-Windows. This directory describes the architecture shared by the application
+Mattermost Flutter is a network-first client for Android, iOS, Web, Linux, macOS,
+and Windows. This directory describes the architecture shared by the application
 and the behavior owned by each feature.
 
 ## Design priorities

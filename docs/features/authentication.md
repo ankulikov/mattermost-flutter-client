@@ -26,9 +26,10 @@ or an SSO token.
 Interactive SSO is exposed to the UI through the domain-level
 `SsoBrowserGateway`. Native adapters accept only `MMAUTHTOKEN` read by the
 platform cookie manager after the browser returns to the selected Mattermost
-origin. The UI never receives cookies. Before and after an attempt, the adapter
-clears the app's WebView cookie store and verifies that no Mattermost auth
-cookie remains for the selected server. Android WebView does not always expose
+origin. The UI never receives cookies. On platforms using the shared WebView
+cookie store, the adapter clears it before and after an attempt and verifies
+that no Mattermost auth cookie remains for the selected server. Linux uses a
+fresh ephemeral store, described below. Android WebView does not always expose
 cookie path and domain metadata, so deleting individual cookies cannot reliably
 remove an old session. Clearing the WebView store also clears identity-provider
 cookies, which can require a fresh SSO sign-in on the next attempt.
@@ -39,6 +40,25 @@ plugin's native browser window. The same navigation and cookie rules apply.
 Flutter Web reports embedded SSO as unavailable because browser JavaScript
 cannot read cross-origin HttpOnly cookies. The client does not work around that
 boundary.
+
+Linux uses a native GTK window backed by the system WebKitGTK 4.1 library
+(2.42 or newer), because the pinned stable Flutter WebView plugin has no Linux
+implementation. The data adapter communicates with the runner through the
+`mattermost/linux_sso` method channel. Each attempt owns an ephemeral WebKit
+context: cookies and website data stay in memory, start empty, and are cleared
+asynchronously before reporting success, cancellation, or failure. The adapter
+verifies that the cookie store is empty after cleanup; cleanup failure overrides
+a successful result. Native navigation checks block non-web
+schemes, embedded URL credentials, and HTTP outside loopback; popups, downloads,
+and browser permission requests are denied. TLS errors fail the attempt.
+The native cookie manager reads `MMAUTHTOKEN` only after a page finishes loading
+on the selected server origin and deployment path. Dart validates the return
+URL and cookie scope again before handing the token to the repository. Starting
+a new attempt cancels the previous window; closing the window cancels sign-in.
+This adds a Linux system library dependency without changing the browser
+implementations on other platforms or the credential storage policy.
+Credentials use the existing `flutter_secure_storage` adapter backed by libsecret;
+the desktop session must provide an unlocked Secret Service keyring.
 
 ## Session lifetime
 
@@ -89,5 +109,7 @@ failure instead of claiming that the credential was removed.
 - `lib/src/data/repositories/mattermost_auth_repository.dart`
 - `lib/src/data/api/mattermost_server_discovery.dart`
 - `lib/src/data/platform/in_app_webview_sso_browser_gateway.dart`
+- `lib/src/data/platform/linux_sso_browser_gateway.dart`
+- `linux/runner/sso_browser.cc`
 - `lib/src/data/realtime/session_realtime_service.dart`
 - `lib/src/ui/auth/`

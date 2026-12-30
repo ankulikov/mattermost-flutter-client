@@ -2,7 +2,7 @@
 
 ![readme-cover.jpg](docs/img/readme-cover.jpg)
 
-> A fast, modern Mattermost client for Android, iOS, Web, macOS, and Windows written in Flutter + Dart
+> A fast, modern Mattermost client for Android, iOS, Web, Linux, macOS, and Windows written in Flutter + Dart
 
 One client for every screen, built for busy Mattermost workdays.
 
@@ -124,6 +124,34 @@ flutter test
 iOS and macOS builds require macOS and Xcode. Windows builds require Windows.
 Android release signing and CI artifacts are covered in the
 [release guide](docs/RELEASES.md).
+
+### Linux desktop
+
+Build on Linux with Clang, CMake, Ninja, pkg-config, GTK 3 development files,
+libsecret, and WebKitGTK 4.1 development files installed. On Ubuntu/Debian:
+
+```sh
+sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libwebkit2gtk-4.1-dev
+flutter pub get
+flutter run -d linux
+```
+
+To create a release bundle, run `flutter build linux --release`. Distribute the
+entire `build/linux/<architecture>/release/bundle/` directory, including its
+`lib` and `data` directories. Launch the `mattermost_flutter` executable inside
+the bundle. Builds target the host CPU architecture.
+
+The desktop needs GTK 3, WebKitGTK 4.1 (2.42 or newer), libsecret, and an unlocked Secret Service provider
+(such as GNOME Keyring) in its D-Bus session to store credentials. Password and
+personal access token sign-in and SSO are supported. SSO opens a native WebKitGTK
+window with a fresh, temporary browser session for each attempt.
+Linux bundles are built by branch CI; GitHub Release packaging remains
+in the [release guide](docs/RELEASES.md).
+
+Run the real Linux SSO browser tests with
+`flutter test integration_test/linux_sso_browser_test.dart -d linux`. They use
+local test pages and require a graphical session. For headless environments,
+install Xvfb and prefix the command with `xvfb-run -a`.
 
 ## 📚 Documentation
 

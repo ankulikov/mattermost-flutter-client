@@ -75,6 +75,10 @@ These outputs are build verification artifacts, not store-ready packages:
 Format checking, static analysis, and the complete Flutter test suite run once in
 the `verify` job. Platform builds start only after it succeeds and do not repeat
 tests. Normal branch CI does not run for tags, avoiding a second test invocation.
+Branch CI also builds the Linux x64 release bundle and keeps it as a compressed
+tar archive artifact for seven days. Extract the complete archive to preserve
+the executable permissions and the adjacent `lib` and `data` directories.
+Linux bundles are not yet published as GitHub Release assets.
 
 Flutter SDK caches remain separated by operating system and CPU architecture.
 The source portion of the Pub cache is keyed by the pinned Flutter version and
